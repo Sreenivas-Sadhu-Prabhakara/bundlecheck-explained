@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How bundlecheck decides — and what it refuses to decide</title>
+<meta name="description" content="The whole method, written out: how a source page is located in a merged bundle, how the located page is confirmed line by line, and why the verdict has three states instead of two.">
+<style>
+  :root{
+    --bg:#f5f3ee; --card:#fffdf9; --ink:#1c1b17; --muted:#5c584e;
+    --brand:#1f5e52; --line:#ddd8cd; --quote:#efede6; --warn:#7a4600;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#15161a; --card:#1e2025; --ink:#edebe4; --muted:#b5b1a6;
+           --brand:#7fd0bc; --line:#33353b; --quote:#14151a; --warn:#f0be85; }
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg); color:var(--ink);
+       font:17px/1.65 Georgia,"Iowan Old Style","Times New Roman",serif;
+       font-variant-numeric:tabular-nums}
+  .wrap{max-width:46rem; margin:0 auto; padding:0 1.25rem 5rem}
+  header{padding:3.5rem 0 1rem}
+  h1{font-size:2.2rem; line-height:1.15; letter-spacing:-.01em; margin:.2em 0 .3em}
+  h2{font-size:1.4rem; margin:2.8rem 0 .5rem; border-top:1px solid var(--line); padding-top:1.6rem}
+  h3{font-size:1.05rem; margin:1.6rem 0 .3rem}
+  .lede{color:var(--muted); font-size:1.15rem}
+  .prov{white-space:nowrap; border-bottom:1px dotted var(--muted)}
+  .box{background:var(--card); border:1px solid var(--line); border-radius:.7rem;
+       padding:1rem 1.2rem; margin:1.2rem 0}
+  pre{background:var(--quote); border:1px solid var(--line); border-radius:.5rem;
+      padding:.8rem 1rem; overflow-x:auto;
+      font:13px/1.5 ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+  code{background:var(--quote); padding:.1rem .3rem; border-radius:.2rem;
+       font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:.88em}
+  table{border-collapse:collapse; width:100%; font-size:.95rem; margin:1rem 0}
+  th,td{border-bottom:1px solid var(--line); padding:.45rem .5rem; text-align:left; vertical-align:top}
+  td.n,th.n{text-align:right; white-space:nowrap}
+  ul{padding-left:1.1rem}
+  li{margin:.5rem 0}
+  .key{font-size:.9rem; color:var(--muted)}
+  .warn{color:var(--warn); font-weight:700}
+  footer{color:var(--muted); font-size:.9rem; border-top:1px solid var(--line);
+         margin-top:3rem; padding-top:1.5rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>How bundlecheck decides</h1>
+  <p class="lede">And, just as importantly, what it refuses to decide. This page
+  is the whole method: every measure, every threshold, and a worked example you
+  can follow on paper.</p>
+</header>
+
+<section data-section="problem">
+  <h2>The problem, in the words people use for it</h2>
+
+  <p>Somebody sends you a merged PDF and an index. The index lists five
+  documents: a cover sheet, a service agreement, an invoice, a photograph of a
+  delivery, and a deed of variation. The merged file is
+  <span data-prov="own" class="prov">8 pages</span>. The documents on your disk
+  add up to <span data-prov="own" class="prov">8 pages</span> as well, so the
+  arithmetic is fine and there is nothing obvious to look at.</p>
+
+  <p>The deed in the bundle is the wrong version. It is the right document,
+  from the right matter, with the right parties and the right execution page.
+  One line differs. Where your copy reads
+  <em>reduced from ninety days to thirty days with immediate effect</em>, the
+  page in the bundle reads
+  <em>reduced from ninety days to sixty days with immediate effect</em>.</p>
+
+  <p>Nothing about the bundle looks wrong. The page count agrees, the documents
+  are in the right order, the deed is where the index says it is. Reading every
+  page against every source by eye is the only thing that finds it, and that is
+  the job nobody has time for on the afternoon before a hearing.</p>
+
+  <div class="box">
+    <p><strong>Who this is for.</strong> Not the person who built the bundle —
+    a bundle built from a manifest is correct by construction, and its index is
+    generated from the result. This is for the person who
+    <em>received</em> one, the person who pulled a page out for redaction after
+    it was assembled, and the person who put one together by hand.</p>
+  </div>
+</section>
+
+<section data-section="math">
+  <h2>The method, in full</h2>
+
+  <p>A merged PDF is not a list of documents. It is a run of pages, and nothing
+  in it records which source each page came from. So the question is asked the
+  other way round: for each page of each source, which pages of the bundle carry
+  that page's content?</p>
+
+  <h3>Words, and runs of words</h3>
+
+  <p>Each page's text is reduced to its words: everything that is not a letter
+  or a digit is dropped, and what is left is lower-cased. Case and punctuation
+  go because a producer that re-lays out a page changes both without changing
+  what the page says.</p>
+
+  <p>Those words are then taken in overlapping runs of
+  <span data-prov="default" class="prov">3 words</span>. The set of runs, not the
+  list: a page that repeats a phrase is not more like anything for repeating
+  it.</p>
+
+  <pre data-prov="default">page:      "the notice period in clause three"
+words:     the · notice · period · in · clause · three
+3-word runs:  "the notice period"
+              "notice period in"
+              "period in clause"
+              "in clause three"</pre>
+
+  <h3>Containment, not similarity</h3>
+
+  <p>The measure is <em>containment of the source in the bundle page</em>: how
+  many of the source page's runs appear on the bundle page, as a proportion of
+  the source page's own runs.</p>
+
+  <pre data-prov="default">containment = (runs the two pages share) ÷ (runs the source page has)</pre>
+
+  <p>It is deliberately not symmetric. A bundler stamps a case reference and a
+  running page number onto every page, so the bundle page carries everything the
+  source page carried <em>and more</em>. A symmetric measure would score every
+  stamped page as a partial match and there would be no threshold that told a
+  stamp apart from a missing paragraph. Containment ignores what the bundle
+  added, which is exactly the asymmetry the job has.</p>
+
+  <p>Two figures fall out of that, measured by this app on the sample bundle it
+  ships:</p>
+
+  <table>
+    <tr><th>Page</th><th class="n">Containment</th><th>What it means</th></tr>
+    <tr>
+      <td>The agreement's first page, inside a bundle stamped on every page</td>
+      <td class="n"><span data-prov="own" class="prov" data-repro="compare:stamped:src_02_contract.pdf:p1:phraseBp">100.00%</span></td>
+      <td>Additive decoration costs the measure nothing.</td>
+    </tr>
+    <tr>
+      <td>The <em>wrong version</em> of the deed, one line different in eight</td>
+      <td class="n"><span data-prov="own" class="prov" data-repro="compare:wrong_version:src_05_deed_v4.pdf:p1:phraseBp">95.52%</span></td>
+      <td>Still a match. This is the whole problem.</td>
+    </tr>
+    <tr>
+      <td>A page from an unrelated matter</td>
+      <td class="n"><span data-prov="own" class="prov" data-repro="compare:foreign:foreign_note.pdf:p1:phraseBp">0.00%</span></td>
+      <td>Nothing in common at all.</td>
+    </tr>
+  </table>
+
+  <p>A page is treated as <em>located</em> at containment
+  <span data-prov="default" class="prov">95.00%</span> or above. The wrong
+  version scores above that. It is located, and it is right to be: it really is
+  that page of that document, near enough. <span class="warn">A tool that
+  stopped here would report the wrong deed as a clean match</span> — the single
+  worst answer it could give. So finding a page and confirming a page are two
+  different stages, asked separately.</p>
+
+  <h3>Stage two: the exact comparison</h3>
+
+  <p>On a page that stage one located, and only there, the two pages are
+  compared line by line, in order, by longest common subsequence — the same
+  comparison <code>diff</code> makes.</p>
+
+  <p>First the stamp is set aside. Every line of every bundle page has its runs
+  of digits replaced by a marker, so
+  <code>Page 1 of 8</code> and <code>Page 7 of 8</code> become the same string.
+  Any masked line that appears on at least
+  <span data-prov="default" class="prov">90.00%</span> of the bundle's pages is
+  taken to be something the bundler stamped on rather than something a source
+  said, and is dropped from <em>both</em> sides before the diff. Both sides
+  matters: a stamp that happened to match a line the source already carried would
+  otherwise be stripped from the bundle page, left on the source page, and
+  reported as the source's own line going missing.</p>
+
+  <p>What is left is diffed, and the differing lines are quoted rather than
+  counted.</p>
+
+  <p><strong>Set aside is not unread.</strong> Masking every run of digits is
+  blunt. On a bundle of ten invoices off one template, a line reading
+  <code>Amount due 9075</code> and a line reading <code>Amount due 90750</code>
+  mask to the same string, both recur on nearly every page, and stripping alone
+  would drop a tenfold difference in money from both sides and report the page
+  clean. That is the worst answer this app could give.</p>
+
+  <p>So the set-aside lines are reconciled rather than discarded. Every line
+  stripped from the <em>source</em> must have an identical line — unmasked,
+  character for character — among the lines stripped from the <em>bundle</em>
+  page. One that does not is a difference, and is reported with the bundle's
+  line beside it so the reader sees both figures. The reconciliation is one-way
+  on purpose: a line the bundle stripped and the source never carried is the
+  stamp the bundler added, which is the whole reason for setting lines aside.
+  Between the ordered diff of what was kept and the reconciliation of what was
+  set aside, every line of the source page is either matched to an identical
+  line on the bundle page or reported.</p>
+
+  <h3>A page with no text at all</h3>
+
+  <p>A scanned exhibit has no text layer. Below
+  <span data-prov="default" class="prov">15 words</span> on a page there is not
+  enough text for a set of three-word runs to mean anything, so such a page is
+  fingerprinted by the images it places instead: the SHA-256 digest of each
+  image stream exactly as it is stored in the file.</p>
+
+  <p><strong>Unless it places none.</strong> A tab card reading <em>Exhibit
+  A</em> is two words and no image, and a legal bundle is full of them. Its
+  three-word-run set is empty, containment of an empty set is nothing, and the
+  image road is shut, so such a page is compared a third way: every line of it
+  must appear on the bundle page character for character. Exact equality is a
+  fair test on a sheet that carries one line, and it is stricter than
+  containment, never looser — the index page that <em>mentions</em> Exhibit A
+  does not match the separator that <em>is</em> it.</p>
+
+  <p>Above that threshold a shared image decides nothing on its own. A firm's
+  logo is one image placed on every page of a letterhead; if a shared image were
+  proof of identity, every page of a letter of engagement would match every
+  other page of it and a correctly built bundle would come back covered in
+  findings. Below the threshold the image is the fingerprint; above it, the text
+  is, and the image is at most corroboration.</p>
+
+  <p>That works because a merge copies an image stream across without touching a
+  byte of it. Verified here through two different merging tools: the same
+  exhibit, merged by each, produced the same digest as the source file —
+  <span data-prov="own" class="prov">1 image</span>, byte for byte, three times
+  over.</p>
+
+  <h3>Three states, never two</h3>
+
+  <p>A page that has been through a scanner again keeps its words and loses its
+  phrasing. Measured on this app's own sample: a page re-scanned with four
+  mangled words in nine lines keeps
+  <span data-prov="own" class="prov" data-repro="compare:rescanned:src_03_invoice.pdf:p1:wordBp">93.75%</span> of its words and only
+  <span data-prov="own" class="prov" data-repro="compare:rescanned:src_03_invoice.pdf:p1:phraseBp">81.25%</span> of its three-word runs.</p>
+
+  <p>That is under the locate threshold and over
+  <span data-prov="default" class="prov">80.00%</span>, which is where this app
+  stops answering. A checker with only two states has to fold such a page into
+  one side or the other, and folding it into "missing" reports it
+  <em>twice</em>: once as a source page that is not there, and once as a bundle
+  page that came from nowhere. Two alarms for one page nobody touched. So it is
+  neither, it is counted on its own line, and the figures it was decided on are
+  printed beside it.</p>
+
+  <table>
+    <tr><th>Verdict</th><th>When</th></tr>
+    <tr><td>matched</td><td>Located, and the lines agree once the stamp is set aside.</td></tr>
+    <tr><td>content differs</td><td>Located, and the lines do not agree. The differing lines are quoted.</td></tr>
+    <tr><td>cannot judge</td><td>The words overlap and the phrasing does not, or there is no text and no matching image.</td></tr>
+    <tr><td>not found</td><td>Nothing in the bundle carries the page's content, and nothing looks like a degraded copy of it.</td></tr>
+  </table>
+
+  <h3>The worked example</h3>
+
+  <p>The sample bundle this app ships is the one from the top of this page: five
+  documents, stamped on every page, with the wrong version of the deed at page
+  seven. Run it — <code>bundlecheck --seed=demo</code>, or the demo in your
+  browser — and this is what comes back.</p>
+
+  <table>
+    <tr><th>Figure</th><th class="n">Value</th></tr>
+    <tr><td>Checks in the corpus</td>
+        <td class="n"><span data-prov="default" class="prov" data-repro="corpus:total">13</span></td></tr>
+    <tr><td>Bundle pages</td>
+        <td class="n"><span data-prov="own" class="prov" data-repro="report:SAMPLE-0001:bundlePages">8</span></td></tr>
+    <tr><td>Declared pages, across
+        <span data-prov="own" class="prov" data-repro="report:SAMPLE-0001:sources">5</span> sources</td>
+        <td class="n"><span data-prov="own" class="prov" data-repro="report:SAMPLE-0001:declaredPages">8</span></td></tr>
+    <tr><td>Findings</td>
+        <td class="n"><span data-prov="own" class="prov" data-repro="report:SAMPLE-0001:findings">1</span></td></tr>
+    <tr><td>The finding's bundle page</td>
+        <td class="n"><span data-prov="own" class="prov" data-repro="report:SAMPLE-0001:f1:bundlePage">7</span></td></tr>
+  </table>
+
+  <p>The one finding is
+  <code data-prov="own" data-repro="report:SAMPLE-0001:f1:code">BUN-C-CONTENT-DIFFERS</code>,
+  and it says:</p>
+
+  <pre data-prov="own" data-repro="report:SAMPLE-0001:f1:detail">located here, but 1 line is in the source and not on this page and 1 line is on this page and not in the source</pre>
+
+  <p>with the two lines quoted, verbatim, both sides:</p>
+
+  <pre data-prov="own" data-repro="report:SAMPLE-0001:f1:evidence">- reduced from ninety days to thirty days with immediate effect.
++ reduced from ninety days to sixty days with immediate effect.</pre>
+
+  <p>And beneath it, what the finding does not settle:</p>
+
+  <pre data-prov="default" data-repro="check:BUN-C-CONTENT-DIFFERS:leavesOpen">It does not say which version is the right one. It says these two pages are not the same page, and quotes the lines; which of the two the reader meant to bundle is not in either file. It also says nothing about anything that is not text: a changed signature image, a different photograph or a redaction box over the same words are invisible to a line diff.</pre>
+
+  <p>The other <span data-prov="own" class="prov">7 pages</span> are reported as
+  matched. The stamp that sits on every page — a case reference, a running page
+  number and an exhibit tab — was set aside and does not appear as a finding
+  anywhere.</p>
+</section>
+
+<section data-section="provenance">
+  <h2>Where every number on this page comes from</h2>
+
+  <p><span class="warn">Nothing on this page is a citation, and nothing in this
+  app is.</span> There is no published standard saying what a merged bundle must
+  contain, in what order, or how a reader should be told when it does not.
+  Pretending otherwise — attaching a clause number to a judgement — would be the
+  worst thing a tool like this could do, so it is not done anywhere.</p>
+
+  <p>Every figure above is one of exactly two things, and it is marked as which:</p>
+
+  <ul>
+    <li><strong>Your own data</strong> — a number worked out from the documents
+    you hand over. The page counts, the findings, and every containment
+    percentage on this page are of this kind: they were produced by running this
+    app over the sample documents it ships.</li>
+    <li><strong>An editable default, uncited</strong> — a figure this app ships
+    and you can change. Every threshold is of this kind. Three of them were
+    arrived at by measuring this app's own behaviour against its own samples, and
+    what was measured is written beside each one on the Thresholds screen. A
+    measurement of this app is not an outside source and is not shown as
+    one.</li>
+  </ul>
+
+  <p>There is no third kind. Change a threshold and the row is marked as yours
+  from then on; no later version of this app will touch it again. Retire a check
+  and its findings stop on the next comparison, on the command line as well as
+  in the interface.</p>
+</section>
+
+<section>
+  <h2>What it cannot do</h2>
+  <ul data-section="limits">
+    <li>It compares the SAME FILE's page, not a re-scan of it: a lightly re-scanned page is reported as a page it cannot judge, but that band is a window and not a floor -- a page degraded past the word-overlap threshold, <span data-prov="default" class="prov">80.00%</span> as shipped, falls out of the bottom of it and is reported as missing AND again as a page from nowhere, which is two findings for one page nobody touched.</li>
+    <li>Matching a page by its images does not survive a pass that re-encodes them, which is what a file-size reduction in a PDF editor does.</li>
+    <li>It reads the text layer a PDF carries, so a page that has no text layer and no matchable image cannot be compared at all, and is reported as such.</li>
+    <li>It compares text and image digests, so a changed signature image, a different photograph or a redaction box over the same words are invisible to it.</li>
+    <li>It cannot say why a page is not there: a page removed for redaction, a page never included and a page lost in a failed assembly all look the same from two files.</li>
+    <li>It cannot say that the list of sources you gave it is the right list, or that the order you gave them in is the right order.</li>
+    <li>It proves nothing about any index or bookmark the bundle carries, because those are what the builder said rather than what is on the pages.</li>
+    <li>It does not open an encrypted PDF, and says so rather than reporting the file as empty.</li>
+    <li>It holds one person's checks and reports, on one machine, with no account and no second person.</li>
+    <li>Your reports live in one SQLite file on your own machine, nothing here copies it anywhere, and there is no backup.</li>
+  </ul>
+</section>
+
+<section data-section="no-leak">
+  <h2>What this page is, and what it is not</h2>
+
+  <p>This page is a static document. It carries no script, no tracker, no
+  analytics, no font fetched from anywhere, and no image. Read it with
+  JavaScript turned off and nothing is missing. It makes no request of any kind
+  once it has loaded, so nothing about you leaves your browser by reading it.</p>
+
+  <p>It links to one thing: the tool it describes. There is no link out to
+  anything else, no reference to any other project, and nothing here says
+  anything about who wrote it, what else they wrote, or what any of it is part
+  of.</p>
+
+  <p>The tool itself is the same. It runs on your own machine, reads the PDFs you
+  name on the command line, and writes to one database file you own. It opens no
+  network connection, and no document you check ever leaves the machine it is
+  on. The browser interface it serves is served by that same program from your
+  own machine, and it is not given a path to open: the pages it compares are the
+  text you paste into it.</p>
+</section>
+
+<footer>
+  <p>bundlecheck is free and MIT-licensed. It runs on your machine, on your
+  files, and tells you what it found and what it could not decide.</p>
+</footer>
+
+</div>
+</body>
+</html>
